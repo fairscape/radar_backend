@@ -23,6 +23,10 @@ contains the change.
 
 ---
 
+## v2026.12.04 (2026-12-04 04:31): frontend only
+Frontend: `v2026.12.04`.
+- No backend change. The frontend got a larger sign-in logo and a "Report a problem" dialog that opens pre-filled GitHub issues in `radar_frontend` or `radar_backend`, or an email to bioxplorerteam@gmail.com. Nothing goes through the server. See the frontend changelog.
+
 ## v2026.11.17 (2026-11-17 19:18): the site is https://bioxplorer.org
 Frontend: `v2026.11.17` (docs only).
 
