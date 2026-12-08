@@ -23,6 +23,12 @@ contains the change.
 
 ---
 
+## v2026.12.08 (2026-12-08 14:22): guest sandbox, use the site without signing in
+Frontend: `v2026.12.08`.
+- **For users**: the sign-in page offers "Try it without signing in". A guest account works like any other but expires 24 hours after it opens and is then deleted with everything in it (interests, uploads, scans). A guest can upload 5 PDFs, run 3 scans and import 2 researchers; year-range scans, scheduled scans and chat are off. Google and Prosopia sign-in are unchanged. Reason: Bioinformatics does not accept web services that require registration (Tim Clark's review v2.3).
+- **Backend**: `POST /auth/guest` opens an account `guest-<random>@guest.bioxplorer.invalid` with the usual session cookie (`idp` "guest"); `GET /api/users/me` returns a `guest` field (expiry, limits, use); `/auth/config` returns the guest terms. Expired guests are deleted at start-up and every hour, or by `python -m rag_lib.api.guest purge`; the delete also releases the account's cached Chroma client, so the API process does not keep deleted files open.
+- **Operations**: migration `0043_guest_usage`. `.env` gained `BIOXPLORER_GUEST_ENABLED=true` and `BIOXPLORER_GUEST_MAX_PER_DAY=20` (guests share the site's OpenAlex key, so the daily cap is low; raise it in `.env` and restart). Needs `BIOXPLORER_SESSION_SECRET`. Snapshot `backups/pre-guest-20261208/radar.db`; undo with `staging-20261208/rollback.sh`.
+
 ## v2026.12.04 (2026-12-04 04:31): frontend only
 Frontend: `v2026.12.04`.
 - No backend change. The frontend got a larger sign-in logo and a "Report a problem" dialog that opens pre-filled GitHub issues in `radar_frontend` or `radar_backend`, or an email to bioxplorerteam@gmail.com. Nothing goes through the server. See the frontend changelog.
