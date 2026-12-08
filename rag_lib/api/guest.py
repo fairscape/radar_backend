@@ -18,7 +18,10 @@ like any other, within limits, and is deleted with everything in it once
     24 hours, so the sandbox cannot spend the OpenAlex budget unbounded.
   - Deletion (``purge_expired``): when a guest account is opened, at start
     and hourly while the API runs (``run_purge_loop``), and from
-    ``python -m rag_lib.api.guest purge``.
+    ``python -m rag_lib.api.guest purge``. Deleting closes the account's
+    Chroma files this process holds open; the hourly round also closes those
+    of accounts another process deleted (the command above), so the API
+    does not collect open files for every guest it served.
 """
 
 from __future__ import annotations
@@ -210,6 +213,12 @@ def _delete_account(db: sqlite3.Connection, settings: Settings, uid: int) -> Non
     except BaseException:
         db.rollback()
         raise
+    # Close what this process holds open in the account's Chroma directory
+    # first: chromadb keeps it open for the life of the process, and on NFS
+    # an open file left behind keeps the directory (review 12-08).
+    from rag_lib.rag.indexer import release_user_clients
+
+    release_user_clients(settings, uid)
     for d in (vault_dir, Path(settings.RADAR_CHROMA_DIR) / str(uid)):
         shutil.rmtree(d, ignore_errors=True)
     log.info("guest.deleted", user_id=uid, papers_checked=len(papers))
@@ -220,11 +229,17 @@ async def run_purge_loop(settings: Settings, every_s: int = 3600) -> None:
     from rag_lib.db import connect
 
     def _once() -> None:
+        from rag_lib.rag.indexer import release_clients_except
+
         conn = connect(settings.RADAR_DB_PATH)
         try:
             purge_expired(conn, settings)
+            # Accounts deleted by another process (``python -m ... purge``)
+            # still have their Chroma files open in this one: close them.
+            ids = {int(r[0]) for r in conn.execute("SELECT id FROM users")}
         finally:
             conn.close()
+        release_clients_except(settings, ids)
 
     while True:
         try:

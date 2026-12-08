@@ -28,8 +28,11 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+import structlog
+
 
 Embedder = Callable[[str], list[float]]
+log = structlog.get_logger("rag_lib.rag.indexer")
 
 
 def chunk_text(
@@ -166,6 +169,67 @@ def _open_collection(settings: Any, user_id: int, name: str) -> Any:
     base.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(base))
     return client.get_or_create_collection(name=name)
+
+
+def _cached_user_systems(settings: Any) -> dict[str, int]:
+    """Chroma's cached systems (one per directory, kept for the life of the
+    process) that belong to a user directory under RADAR_CHROMA_DIR:
+    identifier -> user id."""
+    from chromadb.api.shared_system_client import SharedSystemClient  # type: ignore
+
+    root = Path(settings.RADAR_CHROMA_DIR).resolve()
+    out: dict[str, int] = {}
+    for ident in list(SharedSystemClient._identifier_to_system):
+        try:
+            p = Path(ident).resolve()
+        except (OSError, ValueError):
+            continue
+        if p.parent == root and p.name.isdigit():
+            out[ident] = int(p.name)
+    return out
+
+
+def _release_cached(settings: Any, drop: Callable[[int], bool]) -> int:
+    """Stop and forget the cached Chroma systems of the user directories
+    ``drop`` names. chromadb keeps a PersistentClient's system, and with it
+    the directory's open files, until the process ends; a deleted account's
+    would otherwise stay open for good (guest accounts, review 12-08: about
+    two file handles each). Uses chromadb internals, so any surprise there
+    is logged and skipped: releasing is housekeeping, never a reason for a
+    deletion to fail."""
+    try:
+        from chromadb.api.shared_system_client import SharedSystemClient  # type: ignore
+
+        idents = [i for i, uid in _cached_user_systems(settings).items() if drop(uid)]
+        systems = []
+        with SharedSystemClient._refcount_lock:
+            for ident in idents:
+                SharedSystemClient._identifier_to_refcount.pop(ident, None)
+                system = SharedSystemClient._identifier_to_system.pop(ident, None)
+                if system is not None:
+                    systems.append(system)
+        for system in systems:
+            system.stop()
+        return len(systems)
+    except ImportError:
+        return 0
+    except Exception:  # noqa: BLE001 -- housekeeping only
+        log.warning("chroma.release_failed", exc_info=True)
+        return 0
+
+
+def release_user_clients(settings: Any, user_id: int) -> int:
+    """Before a user's Chroma directory is deleted: close what this process
+    holds open in it. Returns how many cached systems were stopped."""
+    return _release_cached(settings, lambda uid: uid == int(user_id))
+
+
+def release_clients_except(settings: Any, user_ids: set[int]) -> int:
+    """Close the cached Chroma systems of every user directory whose user is
+    not in ``user_ids`` (accounts deleted by another process, e.g. the
+    ``python -m rag_lib.api.guest purge`` command)."""
+    keep = {int(u) for u in user_ids}
+    return _release_cached(settings, lambda uid: uid not in keep)
 
 
 def collection_size(collection: Any) -> int:

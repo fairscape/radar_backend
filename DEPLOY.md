@@ -233,6 +233,11 @@ Two ways to know who is asking:
   runs, or `python -m rag_lib.api.guest purge`). At most
   `BIOXPLORER_GUEST_MAX_PER_DAY` are opened per day. The sandbox needs only
   `BIOXPLORER_SESSION_SECRET`, so it also works without any provider.
+  Without a provider, also list the site's own address in
+  `RADAR_CORS_ORIGINS` (e.g. `["https://example.org"]`): writes are accepted
+  only from the site's own origins, which are otherwise taken from
+  `BIOXPLORER_OIDC_REDIRECT_URI`, and "Start a guest session" is refused
+  as cross-site.
 - **The `X-User-Email` header**, with nothing checked behind it:
 
 - **One user** (the default here): `RADAR_REQUIRE_AUTH=false` and a proxy

@@ -190,3 +190,56 @@ def test_purge_deletes_expired_guest_and_its_data(tmp_path, monkeypatch):
         return await c.get("/api/users/me")
     assert _session(a, again).status_code == 401           # the old cookie opens nothing
     settings_module.get_settings.cache_clear()
+
+
+def _cached_chroma_dirs():
+    from chromadb.api.shared_system_client import SharedSystemClient
+    return set(SharedSystemClient._identifier_to_system)
+
+
+def test_purge_closes_the_guests_chroma_files(tmp_path, monkeypatch, live_chroma):
+    """chromadb keeps a directory's client open for the life of the process;
+    deleting a guest must close it, or the API collects open files for every
+    guest it served (review 12-08)."""
+    from rag_lib.rag import indexer
+
+    a, db_path = _make_app(tmp_path, monkeypatch)
+
+    async def start(c):
+        await c.post("/auth/guest")
+        return (await c.get("/api/users/me")).json()["id"]
+    uid = _session(a, start)
+    settings = settings_module.get_settings()
+    indexer.index_user_collection(settings, uid).add(ids=["x"], documents=["a chunk"], embeddings=[[0.1, 0.2]])
+    chroma_dir = tmp_path / "chroma" / str(uid)
+    assert str(chroma_dir) in _cached_chroma_dirs()
+
+    conn = connect(db_path)
+    conn.execute("UPDATE users SET created_at = datetime('now', '-25 hours') WHERE id = ?", (uid,))
+    conn.commit()
+    assert guest.purge_expired(conn, settings) == 1
+    conn.close()
+    assert str(chroma_dir) not in _cached_chroma_dirs()
+    assert not chroma_dir.exists()
+    settings_module.get_settings.cache_clear()
+
+
+def test_release_clients_except_keeps_live_accounts(tmp_path, monkeypatch, live_chroma):
+    """The hourly round closes the Chroma files of accounts another process
+    deleted, and only those."""
+    from rag_lib.rag import indexer
+
+    monkeypatch.setenv("RADAR_CHROMA_DIR", str(tmp_path / "chroma"))
+    settings_module.get_settings.cache_clear()
+    settings = settings_module.get_settings()
+    for uid in (1001, 1002):
+        indexer.index_user_collection(settings, uid)
+    kept, gone = str(tmp_path / "chroma" / "1001"), str(tmp_path / "chroma" / "1002")
+    assert {kept, gone} <= _cached_chroma_dirs()
+
+    assert indexer.release_clients_except(settings, {1001}) == 1
+    assert gone not in _cached_chroma_dirs()
+    assert kept in _cached_chroma_dirs()
+    assert indexer.release_user_clients(settings, 1001) == 1
+    assert kept not in _cached_chroma_dirs()
+    settings_module.get_settings.cache_clear()
