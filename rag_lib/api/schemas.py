@@ -1326,6 +1326,16 @@ class User(_Model):
     email: str
     mailto: str | None = None
     created_at: str | None = None
+    # Set for a guest account only (rag_lib.api.guest).
+    guest: "GuestStatus | None" = None
+
+
+class GuestStatus(_Model):
+    """A guest account's end and what it has used of its limits."""
+
+    expires_at: str | None = None
+    limits: dict[str, int]
+    used: dict[str, int]
 
 
 class MyProsopiaProfile(_Model):

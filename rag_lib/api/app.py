@@ -8,6 +8,7 @@ APScheduler instance. The module-level ``app`` is what uvicorn imports
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import sqlite3
@@ -91,6 +92,12 @@ async def lifespan(app: FastAPI):
         app.state.scheduler = None
         log.info("scheduler.disabled")
 
+    # Guest sandbox: expired guest accounts are deleted now and hourly.
+    guest_purge = None
+    if settings.BIOXPLORER_GUEST_ENABLED:
+        from .guest import run_purge_loop
+        guest_purge = asyncio.create_task(run_purge_loop(settings))
+
     log.info(
         "api.startup",
         version=_service_version(),
@@ -139,6 +146,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        if guest_purge is not None:
+            guest_purge.cancel()
         stop_scheduler(app.state.scheduler)
         log.info("api.shutdown")
 
@@ -363,7 +372,7 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def refuse_cross_site_writes(request: Request, call_next):
         if (request.method not in ("GET", "HEAD", "OPTIONS")
-                and oidc.providers(settings)):
+                and oidc.cookie_mode(settings)):
             site = request.headers.get("sec-fetch-site")
             origin = request.headers.get("origin")
             if (site is not None and site not in ("same-origin", "none")) or (
@@ -387,7 +396,7 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def renew_session(request: Request, call_next):
         response = await call_next(request)
-        if (oidc.providers(settings)
+        if (oidc.cookie_mode(settings)
                 and request.headers.get("X-Radar-Idle") != "1"
                 and response.status_code < 400
                 and "set-cookie" not in response.headers):

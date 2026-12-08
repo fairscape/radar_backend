@@ -485,6 +485,17 @@ def _build_reranker(profile_row, settings):
     )
 
 
+def _is_guest_user(settings: Any, user_id: int) -> bool:
+    from ..api.oidc import is_guest_email
+
+    conn = connect(settings.RADAR_DB_PATH)
+    try:
+        row = conn.execute("SELECT email FROM users WHERE id = ?", (int(user_id),)).fetchone()
+    finally:
+        conn.close()
+    return bool(row) and is_guest_email(row[0])
+
+
 def gather_for_profile(
     user_id: int,
     profile_id: int,
@@ -523,6 +534,11 @@ def gather_for_profile(
     # the route's ``limit`` query param and the daily default both bow to it.
     from ..api.services.wizard import capped_fetch_limit
     limit = capped_fetch_limit(settings, limit)
+
+    if tier == "scheduled" and _is_guest_user(settings, user_id):
+        # Guest accounts get no scheduled scans (rag_lib.api.guest).
+        log.info("gather.scheduled_skipped_guest", profile_id=profile_id)
+        return None
 
     lock = _scan_locks.setdefault(profile_id, threading.Lock())
     if not lock.acquire(blocking=False):

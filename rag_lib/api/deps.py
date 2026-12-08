@@ -93,16 +93,26 @@ def get_current_user(
     backend behind localhost only; production deployments must add a
     real auth proxy on top.
 
-    With a sign-in provider on, none of the above applies: only a valid
+    With a sign-in provider or the guest sandbox on, none of the above applies: only a valid
     session cookie names the user, and anything else is 401.
     """
-    if oidc.providers(settings):
+    if oidc.cookie_mode(settings):
         session = oidc.request_session(settings, request)
         if session is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="not signed in",
             )
+        if session.get("idp") == oidc.GUEST_IDP:
+            # A guest account is made once, by POST /auth/guest, and never
+            # again: once it has been deleted its cookie is worth nothing.
+            row = users.get_by_email(db, session["email"])
+            if row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="guest session ended",
+                )
+            return row
         return users.upsert(db, session["email"])
 
     # Present but empty is a broken proxy, not "no proxy" (L12): Caddy sends

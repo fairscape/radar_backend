@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 
 from ...redact import public_error
 
+from .. import guest
 from ..deps import get_current_user, get_db, get_settings
 from ..schemas import VaultDoc, VaultMeta, VaultStats
 from ..services import vault as vault_service
@@ -24,7 +25,7 @@ from ..settings import Settings
 router = APIRouter()
 
 
-@router.post("/upload", response_model=VaultDoc)
+@router.post("/upload", response_model=VaultDoc, dependencies=[Depends(guest.limit("upload"))])
 def upload(
     user: Annotated[sqlite3.Row, Depends(get_current_user)],
     db: Annotated[sqlite3.Connection, Depends(get_db)],

@@ -36,6 +36,7 @@ from ...openalex_status import OpenAlexUnavailable
 from ...redact import public_error
 from ..services.researchers import ResearcherExists
 
+from .. import guest
 from ..deps import get_current_user, get_db, get_settings
 from ..schemas import (
     Researcher,
@@ -58,7 +59,7 @@ router = APIRouter()
 TIER = "researcher_import"
 
 
-@router.post("/import", response_model=ResearcherImportStart)
+@router.post("/import", response_model=ResearcherImportStart, dependencies=[Depends(guest.limit("import"))])
 def import_researcher(
     body: ResearcherImportRequest,
     request: Request,

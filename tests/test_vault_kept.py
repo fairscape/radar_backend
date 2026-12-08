@@ -125,6 +125,7 @@ _ALLOWED = {
     "rag_lib/db/repos/researchers.py": (1, "the repo function itself"),
     "rag_lib/scheduler/jobs.py": (1, "a draft whose first scan failed"),
     "rag_lib/api/services/vault.py": (2, "delete_upload: the Vault's own delete (F1)"),
+    "rag_lib/api/guest.py": (2, "an expired guest account deleted with everything in it, Vault included"),
 }
 
 

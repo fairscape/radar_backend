@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from datetime import datetime, timezone
 
 from .. import draft_lock
+from .. import guest
 from ..deps import get_current_user, get_db, get_scheduler, get_settings
 from ..schemas import (
     FeedSeedChoice,
@@ -526,7 +527,7 @@ def draft_topics(
     return topic_filters_to_topics(topic_filters)
 
 
-@router.post("/draft/{slug}/dry-run", response_model=DraftDryRunStart)
+@router.post("/draft/{slug}/dry-run", response_model=DraftDryRunStart, dependencies=[Depends(guest.limit("scan"))])
 def draft_dry_run(
     slug: str,
     body: DraftDryRunRequest,
@@ -1560,7 +1561,7 @@ def refit_profile(
     return RefitResponse(ok=True, key=key, cost=cost)
 
 
-@router.post("/{key}/dry-run", response_model=DryRunResponse)
+@router.post("/{key}/dry-run", response_model=DryRunResponse, dependencies=[Depends(guest.limit("scan"))])
 def dry_run_profile(
     key: str,
     user: Annotated[sqlite3.Row, Depends(get_current_user)],
@@ -1679,7 +1680,7 @@ def _open_scan_run(db: sqlite3.Connection, key: str, **kwargs) -> int:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"no live interest '{key}'") from exc
 
 
-@router.post("/{key}/gather-now", response_model=GatherNowResponse)
+@router.post("/{key}/gather-now", response_model=GatherNowResponse, dependencies=[Depends(guest.limit("scan"))])
 def gather_now(
     key: str,
     user: Annotated[sqlite3.Row, Depends(get_current_user)],
@@ -1728,7 +1729,8 @@ def gather_now(
     return GatherNowResponse(ok=True, run_id=run_id)
 
 
-@router.post("/{key}/backfill", response_model=GatherNowResponse)
+@router.post("/{key}/backfill", response_model=GatherNowResponse,
+             dependencies=[Depends(guest.not_for_guests("Scanning a range of publication years"))])
 def backfill(
     key: str,
     body: YearRange,
@@ -1866,7 +1868,8 @@ def list_runs(
     ]
 
 
-@router.patch("/{key}/schedule", response_model=Schedule)
+@router.patch("/{key}/schedule", response_model=Schedule,
+              dependencies=[Depends(guest.not_for_guests("Scheduled scans"))])
 def update_schedule(
     key: str,
     body: ScheduleUpdate,

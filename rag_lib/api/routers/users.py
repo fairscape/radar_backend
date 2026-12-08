@@ -29,9 +29,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from rag_lib.db.repos import researchers as researchers_repo
 from rag_lib.prosopia_client import looks_like_orcid, normalize_rid
 
-from .. import oidc, write_lease
+from .. import guest, oidc, write_lease
 from ..deps import get_current_user, get_db
-from ..schemas import MyProsopia, MyProsopiaProfile, User, UserUpdateRequest
+from ..schemas import GuestStatus, MyProsopia, MyProsopiaProfile, User, UserUpdateRequest
 from ..settings import Settings, get_settings
 
 log = structlog.get_logger("rag_lib.api.routers.users")
@@ -51,8 +51,17 @@ def _row_to_user(row: sqlite3.Row) -> User:
 @router.get("/me", response_model=User)
 def get_me(
     user: Annotated[sqlite3.Row, Depends(get_current_user)],
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> User:
-    return _row_to_user(user)
+    out = _row_to_user(user)
+    if guest.is_guest(user):
+        out.guest = GuestStatus(
+            expires_at=guest.expires_at(db, settings, int(user["id"])),
+            limits=guest.limits(settings),
+            used=guest.usage(db, int(user["id"])),
+        )
+    return out
 
 
 @router.patch("/me", response_model=User)
@@ -117,7 +126,7 @@ def get_my_prosopia(
     session, no ``self_rid``, or no public profile all answer 200 with
     nulls; the frontend then simply shows no card.
     """
-    session = oidc.request_session(settings, request) if oidc.providers(settings) else None
+    session = oidc.request_session(settings, request) if oidc.cookie_mode(settings) else None
     if not session or not session.get("self_rid"):
         return MyProsopia()
     base = settings.RADAR_PROSOPIA_BASE_URL.rstrip("/")

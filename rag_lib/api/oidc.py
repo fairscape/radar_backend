@@ -51,6 +51,22 @@ class Provider:
 
 GOOGLE_ISSUER = "https://accounts.google.com"
 
+# Guest sandbox (rag_lib.api.guest): an anonymous account in the same
+# session cookie, ``idp`` "guest", under an address no one can own
+# (``.invalid`` is reserved, RFC 2606).
+GUEST_IDP = "guest"
+GUEST_DOMAIN = "guest.bioxplorer.invalid"
+
+
+def is_guest_email(email: str | None) -> bool:
+    return bool(email) and str(email).lower().endswith("@" + GUEST_DOMAIN)
+
+
+def cookie_mode(settings: Settings) -> bool:
+    """Whether identity is the session cookie: any sign-in provider on, or
+    the guest sandbox. Otherwise it is the ``X-User-Email`` header."""
+    return bool(providers(settings)) or bool(settings.BIOXPLORER_GUEST_ENABLED)
+
 
 def providers(settings: Settings) -> dict[str, Provider]:
     """The providers that are on, in the order the login page shows them."""
@@ -143,25 +159,33 @@ def sign_session(
     *,
     idp: str,
     self_rid: object = None,
+    seconds: int | None = None,
 ) -> str:
     """The session cookie. ``self_rid`` is the rid of the person's own
     Prosopia profile, stored only when Prosopia sends one."""
     payload = {"kind": _SESSION_KIND, "email": email, "sub": sub, "idp": idp}
     if isinstance(self_rid, str) and self_rid.strip():
         payload["self_rid"] = self_rid.strip()
-    return _sign(settings, payload, settings.BIOXPLORER_SESSION_DAYS * 86400)
+    return _sign(settings, payload, seconds or settings.BIOXPLORER_SESSION_DAYS * 86400)
+
+
+def sign_guest_session(settings: Settings, email: str, sub: str) -> str:
+    """A guest's cookie: it lasts as long as the guest account does and is
+    never renewed (``renewed_session``)."""
+    return sign_session(settings, email, sub, idp=GUEST_IDP,
+                        seconds=settings.BIOXPLORER_GUEST_HOURS * 3600)
 
 
 def read_session(settings: Settings, token: str | None) -> dict | None:
     return _unsign(settings, token, _SESSION_KIND)
 
 
-def set_session_cookie(settings: Settings, resp, token: str) -> None:
+def set_session_cookie(settings: Settings, resp, token: str, *, max_age: int | None = None) -> None:
     """The one place the session cookie's attributes are decided."""
     resp.set_cookie(
         session_cookie_name(settings),
         token,
-        max_age=settings.BIOXPLORER_SESSION_DAYS * 86400,
+        max_age=max_age or settings.BIOXPLORER_SESSION_DAYS * 86400,
         httponly=True,
         samesite="lax",
         secure=settings.BIOXPLORER_COOKIE_SECURE,
@@ -176,6 +200,8 @@ def renewed_session(settings: Settings, session: dict) -> str | None:
     someone using the site daily was signed out mid-task on day 14. Renewed
     on use, it lapses only after that many days of not coming back.
     """
+    if session.get("idp") == GUEST_IDP:
+        return None  # a guest account ends when its time is up
     lifetime = settings.BIOXPLORER_SESSION_DAYS * 86400
     if int(time.time()) - int(session.get("iat", 0)) < lifetime // 2:
         return None

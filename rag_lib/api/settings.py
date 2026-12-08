@@ -131,6 +131,18 @@ class Settings(BaseSettings):
     BIOXPLORER_SESSION_DAYS: int = 14
     # True behind https; False lets the cookie ride plain-http dev.
     BIOXPLORER_COOKIE_SECURE: bool = False
+    # Guest sandbox: "Try without signing in" on the sign-in page. A guest
+    # gets an anonymous account in the same session cookie, which lasts
+    # BIOXPLORER_GUEST_HOURS and is then deleted with everything in it
+    # (rag_lib.api.guest). Limits are per guest account; at most
+    # BIOXPLORER_GUEST_MAX_PER_DAY guest accounts are opened per 24 hours.
+    # Needs BIOXPLORER_SESSION_SECRET.
+    BIOXPLORER_GUEST_ENABLED: bool = False
+    BIOXPLORER_GUEST_HOURS: int = 24
+    BIOXPLORER_GUEST_MAX_PER_DAY: int = 200
+    BIOXPLORER_GUEST_MAX_UPLOADS: int = 5
+    BIOXPLORER_GUEST_MAX_SCANS: int = 3
+    BIOXPLORER_GUEST_MAX_IMPORTS: int = 2
     # Ceiling on how many candidates one gather may pull from OpenAlex
     # (trial scan, scan-now, and the daily job alike). None = each caller's
     # own default (1000 for the trial scan, 500 for scans). A CPU-only
@@ -261,12 +273,20 @@ class Settings(BaseSettings):
                 "BIOXPLORER_OIDC_REDIRECT_URI is set but no sign-in provider is "
                 "(BIOXPLORER_GOOGLE_CLIENT_ID/_SECRET or BIOXPLORER_PROSOPIA_CLIENT_SECRET)"
             )
-        elif self.RADAR_REQUIRE_AUTH and not self.RADAR_TRUST_EMAIL_HEADER:
+        elif (self.RADAR_REQUIRE_AUTH and not self.RADAR_TRUST_EMAIL_HEADER
+              and not self.BIOXPLORER_GUEST_ENABLED):
             raise ValueError(
                 "RADAR_REQUIRE_AUTH is on but no sign-in provider is set "
                 "(BIOXPLORER_GOOGLE_CLIENT_ID/_SECRET or BIOXPLORER_PROSOPIA_CLIENT_SECRET); "
                 "set RADAR_TRUST_EMAIL_HEADER=true only behind a proxy that overwrites X-User-Email"
             )
+        if self.BIOXPLORER_GUEST_ENABLED:
+            if not self.BIOXPLORER_SESSION_SECRET or len(self.BIOXPLORER_SESSION_SECRET) < 32:
+                raise ValueError("BIOXPLORER_GUEST_ENABLED needs BIOXPLORER_SESSION_SECRET (at least 32 characters)")
+            if self.RADAR_TRUST_EMAIL_HEADER:
+                raise ValueError("guest sign-in is on, so X-User-Email is ignored: unset RADAR_TRUST_EMAIL_HEADER")
+            if self.BIOXPLORER_GUEST_HOURS < 1:
+                raise ValueError("BIOXPLORER_GUEST_HOURS must be at least 1")
         return self
 
 

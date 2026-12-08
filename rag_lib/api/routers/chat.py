@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from ...redact import public_error
 
+from .. import guest
 from ..deps import get_current_user, get_db, get_settings
 from ..schemas import (
     ChatRequest,
@@ -99,7 +100,7 @@ def chat_providers(
     )
 
 
-@router.post("", response_model=ChatTurn)
+@router.post("", response_model=ChatTurn, dependencies=[Depends(guest.not_for_guests("Chat"))])
 def chat(
     body: ChatRequest,
     user: Annotated[sqlite3.Row, Depends(get_current_user)],

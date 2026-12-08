@@ -224,6 +224,15 @@ Two ways to know who is asking:
   backend as `deploy/Caddyfile` does. The backend then reads a signed
   session cookie and ignores `X-User-Email` entirely. Anyone with a
   verified email at a provider can sign in; the account is that address.
+  With `BIOXPLORER_GUEST_ENABLED=true` the sign-in page also offers
+  **Try without signing in**: `POST /auth/guest` opens an anonymous account
+  in the same cookie, limited to `BIOXPLORER_GUEST_MAX_UPLOADS` PDFs,
+  `_MAX_SCANS` scans and `_MAX_IMPORTS` researcher imports, with no
+  scheduled scans, year-range backfills or chat. It is deleted with
+  everything in it after `BIOXPLORER_GUEST_HOURS` (hourly while the API
+  runs, or `python -m rag_lib.api.guest purge`). At most
+  `BIOXPLORER_GUEST_MAX_PER_DAY` are opened per day. The sandbox needs only
+  `BIOXPLORER_SESSION_SECRET`, so it also works without any provider.
 - **The `X-User-Email` header**, with nothing checked behind it:
 
 - **One user** (the default here): `RADAR_REQUIRE_AUTH=false` and a proxy

@@ -37,6 +37,7 @@ from ...openalex_status import OpenAlexUnavailable
 from ...redact import public_error
 
 from .. import draft_lock
+from .. import guest
 from ..deps import get_current_user, get_db, get_settings
 from ..schemas import (
     GatherRun,
@@ -109,7 +110,7 @@ def prosopia_http_error(exc: Exception, ref: str) -> HTTPException:
         detail=f"could not read prosopia profile '{ref}': {public_error(exc)}",
     )
 
-@router.post("/prosopia", response_model=ProsopiaImportStart)
+@router.post("/prosopia", response_model=ProsopiaImportStart, dependencies=[Depends(guest.limit("import"))])
 def import_prosopia(
     body: ProsopiaImportRequest,
     request: Request,
@@ -363,7 +364,7 @@ def orcid_works(
     return OrcidWorksResponse(**listing, saved_profile=_saved_profile(db, user, "orcid", oid, oid))
 
 
-@router.post("/orcid", response_model=ProsopiaImportStart)
+@router.post("/orcid", response_model=ProsopiaImportStart, dependencies=[Depends(guest.limit("import"))])
 def import_orcid(
     body: OrcidImportRequest,
     request: Request,

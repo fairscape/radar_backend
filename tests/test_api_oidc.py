@@ -161,7 +161,7 @@ def test_google_sign_in(app, issuer, iss):
         return await c.get("/api/users/me"), await c.get("/auth/config")
     me, config = _session(app, steps)
     assert me.json()["email"] == "alice@example.org"
-    assert config.json() == {"providers": ["google", "prosopia"], "signed_in_with": "google"}
+    assert config.json() == {"providers": ["google", "prosopia"], "signed_in_with": "google", "guest": None}
 
 
 def _failed_with(r, code):

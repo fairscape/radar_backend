@@ -5,6 +5,9 @@
   GET /auth/login/callback    → 302 to ``/`` with the session cookie set,
                                 or to ``/?signin_error=<code>`` when it failed
   GET /auth/logout            → 302 to ``/`` with the session cookie cleared
+  POST /auth/guest            → a guest account and its session cookie
+                                (``rag_lib.api.guest``); 404 when the
+                                sandbox is off, 429 when today's are used up
 
 Login and callback 404 when no provider is on, so a deployment on the
 ``X-User-Email`` header model exposes nothing new. Logout always answers:
@@ -24,11 +27,11 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from rag_lib.db.repos import users
 
-from .. import oidc
+from .. import guest, oidc
 from ..deps import get_db
 from ..settings import Settings, get_settings
 
@@ -57,11 +60,35 @@ def auth_config(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict:
     on = list(oidc.providers(settings))
-    session = oidc.request_session(settings, request) if on else None
+    session = oidc.request_session(settings, request) if oidc.cookie_mode(settings) else None
     return {
         "providers": on,
         "signed_in_with": session.get("idp") if session else None,
+        # The sandbox's terms, for the sign-in page; null when it is off.
+        "guest": ({"hours": settings.BIOXPLORER_GUEST_HOURS, **guest.limits(settings)}
+                  if settings.BIOXPLORER_GUEST_ENABLED else None),
     }
+
+
+@router.post("/guest")
+def start_guest(
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+) -> JSONResponse:
+    """Open a guest account and sign this browser in to it. A POST, so the
+    cross-site check in app.py applies and no link can open one."""
+    if not settings.BIOXPLORER_GUEST_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    try:
+        row, token = guest.create(db, settings)
+    except guest.GuestsFull:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="All of today's guest sessions are in use. Please try again tomorrow, or sign in.",
+        ) from None
+    resp = JSONResponse({"email": row["email"], "expires_at": guest.expires_at(db, settings, int(row["id"]))})
+    oidc.set_session_cookie(settings, resp, token, max_age=settings.BIOXPLORER_GUEST_HOURS * 3600)
+    return resp
 
 
 @router.get("/login/callback")

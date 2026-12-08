@@ -51,6 +51,7 @@ NO_USER_DATA = {
     ("GET", "/auth/login/{provider}"): "starts a sign-in: nobody is signed in yet",
     ("GET", "/auth/login/callback"): "finishes a sign-in into the address the provider verified",
     ("GET", "/auth/logout"): "clears the caller's own cookie",
+    ("POST", "/auth/guest"): "opens a new guest account of its own: names no one else's",
     # Needs a sign-in session (self_rid), which this header-model world
     # has none of; B-cannot-see-A's-import is test_api_my_prosopia.py::
     # test_another_users_import_is_not_mine.
