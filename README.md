@@ -71,3 +71,7 @@ Compliance suites for the `Selector` and `Gatherer` protocols live in
 `tests/test_selector_protocol.py` and `tests/test_gatherer_protocol.py`.
 A new selector is added by appending its class to `FULL_SELECTORS` in
 that file; passing `TestFull` is the gate to enroll in the benchmark.
+
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).

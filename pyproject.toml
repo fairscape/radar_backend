@@ -7,6 +7,7 @@ name = "rag_lib"
 version = "0.1.0a1"
 description = "Personal Research Radar and RAG System — Track 1 backend (Phase 1A scaffolding)."
 requires-python = ">=3.12"
+license = { file = "LICENSE" }
 readme = "README.md"
 dependencies = [
     "numpy>=1.26",
