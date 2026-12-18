@@ -28,6 +28,7 @@ from rag_lib.scheduler import build_scheduler, start as start_scheduler, stop as
 from . import draft_lock, oidc, write_lease
 from .logging import configure_logging
 from .routers import auth, chat, health, profiles, prosopia, radar, researchers, users, vault
+from .routers import coldstart as coldstart_router
 from .settings import get_settings
 
 
@@ -450,6 +451,7 @@ def create_app() -> FastAPI:
     app.include_router(prosopia.router, prefix="/api/import", tags=["import"], dependencies=wl)
     app.include_router(researchers.router, prefix="/api/researchers", tags=["researchers"], dependencies=wl)
     app.include_router(auth.router, prefix="/auth", tags=["auth"])
+    app.include_router(coldstart_router.router, prefix="/api/coldstart", tags=["coldstart"], dependencies=wl)
 
     # Top-level liveness for load-balancer / docker healthcheck use.
     @app.get("/health", include_in_schema=False)

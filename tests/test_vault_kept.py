@@ -120,6 +120,7 @@ _ALLOWED = {
     "rag_lib/api/services/edit_copy.py": (2, "save_copy: keep_interest first; then the copy itself"),
     "rag_lib/api/services/prosopia.py": (4, "a failed import taking back its own writes"),
     "rag_lib/api/services/wizard.py": (1, "a seed removed from a draft or a copy"),
+    "rag_lib/coldstart.py": (1, "an unlocked cold-start day redone: only rows never saved, dismissed or vaulted"),
     "rag_lib/db/repos/draft_owned.py": (2, "discarding a draft and what it brought in"),
     "rag_lib/db/repos/profiles.py": (3, "the repo functions themselves (delete, detach_seed)"),
     "rag_lib/db/repos/researchers.py": (1, "the repo function itself"),

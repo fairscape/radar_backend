@@ -52,6 +52,7 @@ NO_USER_DATA = {
     ("GET", "/auth/login/callback"): "finishes a sign-in into the address the provider verified",
     ("GET", "/auth/logout"): "clears the caller's own cookie",
     ("POST", "/auth/guest"): "opens a new guest account of its own: names no one else's",
+    ("GET", "/api/coldstart/status"): "whether cold-start mode is on and which PubMed days exist",
     # Needs a sign-in session (self_rid), which this header-model world
     # has none of; B-cannot-see-A's-import is test_api_my_prosopia.py::
     # test_another_users_import_is_not_mine.
@@ -401,6 +402,19 @@ def test_user_b_cannot_read_or_touch_user_a(world):
     assert r_b not in (rid, orcid_rid)
     r = hit("GET", "/api/import/prosopia/works?ref=sheffield-nathan", expect=(200,))
     assert r.json()["saved_profile"]["id"] == r_b, r.text
+
+    # ---- cold-start mode (test site; rag_lib/coldstart.py): A's interest is not B's ------------
+    import os
+    was = os.environ.get("RADAR_COLDSTART_ENABLED")
+    os.environ["RADAR_COLDSTART_ENABLED"] = "true"
+    try:
+        hit("GET", f"/api/coldstart/{world['live']}/results")      # (no calibration or thresholds since 12-17: top N)
+        hit("POST", f"/api/coldstart/{world['live']}/train")        # Train now (12-17): B cannot train A's model
+    finally:
+        if was is None:
+            os.environ.pop("RADAR_COLDSTART_ENABLED", None)
+        else:
+            os.environ["RADAR_COLDSTART_ENABLED"] = was
 
     # ---- every route was hit or is listed as reading no user data ------------
     assert set(NO_USER_DATA) | set(NOT_TESTED) <= ops, "a listed route does not exist"

@@ -299,7 +299,9 @@ def save_copy(conn: sqlite3.Connection, *, user_id: int, slug: str) -> str:
         raise ValueError("none of the seeds can be placed (no vector); add one that can before saving")
     topics = (profiles_repo.topic_filters(conn, copy_id) or {}).get("topics") or []
     # Even with an empty list (BT4): an interest with no topic on searches nothing.
-    if not enabled_topic_ids({"topics": topics}):
+    # Cold-start mode searches no topic (PubMed days; rag_lib/coldstart.py): an interest may have none.
+    from rag_lib import coldstart
+    if not coldstart.enabled() and not enabled_topic_ids({"topics": topics}):
         raise wizard_service.NoTopicOn("switch on at least one topic: a scan searches by them" if topics else
                                        wizard_service.NO_TOPIC)
 

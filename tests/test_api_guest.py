@@ -75,7 +75,7 @@ def test_guest_session_signs_in(app):
     assert start.status_code == 200, start.text
     body = me.json()
     assert oidc.is_guest_email(body["email"])
-    assert body["guest"]["limits"] == {"upload": 5, "scan": 3, "import": 2}
+    assert body["guest"]["limits"] == {"upload": 5, "scan": 3, "import": 2}       # cold-start mode off: no cold-start limit
     assert body["guest"]["used"] == {"upload": 0, "scan": 0, "import": 0}
     assert body["guest"]["expires_at"]
     assert body["mailto"] != body["email"]    # OpenAlex gets the deployment's address

@@ -1753,9 +1753,12 @@ def commit_draft(
             selected = _ticks_over(first, full_topics, set(selected_topic_ids))
         # As save_topics: with every topic off, each scan gathers nothing.
         ids = {t["id"] for t in (full_topics or {}).get("topics") or [] if t.get("id")}
+        from ... import coldstart
+        if coldstart.enabled():
+            selected = set(ids)        # cold-start mode: candidates come from PubMed days, not topic searches
         # Even with no topic at all (only unpublished seeds, nothing UMLS
         # mapped): an interest with no topic on searches nothing (BT4).
-        if not (selected & ids):
+        elif not (selected & ids):
             raise ValueError("switch on at least one topic: a scan searches by them" if ids else
                              NO_TOPIC)
         pruned = _prune_topic_filters(full_topics, selected)

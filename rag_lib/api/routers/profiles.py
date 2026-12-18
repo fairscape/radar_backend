@@ -329,7 +329,7 @@ def feed_papers(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return [FeedSeedChoice(id=r["openalex_id"], title=r["title"] or "", year=r["year"], venue=r["venue"],
-                           doi=r["doi"], saved=r["saved_at"] is not None, score=r["score"]) for r in rows]
+                           doi=r["doi"], saved=r["saved_at"] is not None, score=_shown_score(r["score"])) for r in rows]
 
 
 @router.post("/draft/{slug}/save-edit", response_model=Profile)
@@ -998,7 +998,9 @@ def commit_draft(
             )
     uid = int(user["id"])
     # OpenAlex paused: nothing is fitted or started (FUNCTIONAL_SPEC F2), a 503.
-    openalex_status.check()
+    from rag_lib import coldstart
+    if not coldstart.enabled():        # cold-start mode does not ask OpenAlex to save
+        openalex_status.check()
 
     def answer(run_id: int | None) -> SavedDraft:
         profile = profiles_service.get_profile(db, uid, body.slug)
@@ -1179,7 +1181,9 @@ def delete_profile(
     except profiles_service.ProfileBusy as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A scan or an import of this interest is still running. Delete it once that has finished.",
+            detail=("This interest's model is being updated (the night's training or Train now). Delete it once that has "
+                    "finished, usually in a few minutes." if exc.why == "training" else
+                    "A scan or an import of this interest is still running. Delete it once that has finished."),
         ) from exc
     if profile_id is None:
         raise HTTPException(
@@ -1680,7 +1684,27 @@ def _open_scan_run(db: sqlite3.Connection, key: str, **kwargs) -> int:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"no live interest '{key}'") from exc
 
 
-@router.post("/{key}/gather-now", response_model=GatherNowResponse, dependencies=[Depends(guest.limit("scan"))])
+def _not_training(
+    key: str,
+    user: Annotated[sqlite3.Row, Depends(get_current_user)],
+    db: Annotated[sqlite3.Connection, Depends(get_db)],
+) -> None:
+    """Cold-start mode: 409 while the night's training covers this interest (user 12-16), before a guest's scan is
+    counted, and for a range scan too."""
+    from rag_lib import coldstart
+    from rag_lib.db.repos import profiles as profiles_repo
+
+    if not coldstart.enabled():
+        return
+    row = profiles_repo.get_by_slug(db, int(user["id"]), key)
+    if row is not None and coldstart.training(int(row["id"])):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This interest's model is being updated (the night's training or Train now). "
+                                   "Scan now is paused until it finishes; try again in a few minutes.")
+
+
+@router.post("/{key}/gather-now", response_model=GatherNowResponse,
+             dependencies=[Depends(_not_training), Depends(guest.limit("scan"))])
 def gather_now(
     key: str,
     user: Annotated[sqlite3.Row, Depends(get_current_user)],
@@ -1710,7 +1734,9 @@ def gather_now(
     profile_id = int(row["id"])
     _refuse_if_scanning(db, profile_id)
     _refuse_if_edited(db, profile_id)
-    openalex_status.check()   # paused: a 503, no run started (FUNCTIONAL_SPEC F2)
+    from rag_lib import coldstart
+    if not coldstart.enabled():        # cold-start mode reads PubMed days, not OpenAlex
+        openalex_status.check()   # paused: a 503, no run started (FUNCTIONAL_SPEC F2)
     # Open the audit row eagerly so we can echo a real run_id; the
     # background job reuses it via the ``run_id`` kwarg.
     run_id = _open_scan_run(
@@ -1730,7 +1756,7 @@ def gather_now(
 
 
 @router.post("/{key}/backfill", response_model=GatherNowResponse,
-             dependencies=[Depends(guest.not_for_guests("Scanning a range of publication years"))])
+             dependencies=[Depends(guest.not_for_guests("Scanning a range of publication years")), Depends(_not_training)])
 def backfill(
     key: str,
     body: YearRange,
@@ -1780,6 +1806,13 @@ def backfill(
     return GatherNowResponse(ok=True, run_id=run_id)
 
 
+def _shown_score(score):
+    """a candidate's score as an API shows it: in cold-start mode it is only the paper's place in the blind list, so
+    it is never shown (like the feed cards, mappers.candidate_row_to_card)"""
+    from rag_lib import coldstart
+    return 0.0 if coldstart.enabled() and score is not None else score
+
+
 @router.get("/{key}/saved", response_model=list[SavedPaper])
 def list_saved(
     key: str,
@@ -1793,7 +1826,7 @@ def list_saved(
 
     profile_id = _resolve_profile_id(db, int(user["id"]), key)
     return [SavedPaper(id=r["openalex_id"], title=r["title"] or "", year=r["year"], venue=r["venue"],
-                       doi=r["doi"], score=r["score"], saved_at=r["saved_at"], is_seed=bool(r["is_seed"]))
+                       doi=r["doi"], score=_shown_score(r["score"]), saved_at=r["saved_at"], is_seed=bool(r["is_seed"]))
             for r in candidates_repo.saved_for_profile(db, profile_id)]
 
 
@@ -1823,7 +1856,7 @@ def list_feedback(
             openalex_id=r["openalex_id"],
             doi=r["doi"],
             action=r["action"],
-            score=r["score"],
+            score=_shown_score(r["score"]),
             selector=r["selector"],
             selector_config_hash=r["selector_config_hash"],
             benchmark_run_id=r["benchmark_run_id"],

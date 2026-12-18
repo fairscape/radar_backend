@@ -73,6 +73,8 @@ EXPECTED_VERSIONS = [
     "0041_deleted_seed_uploaded_at",
     "0042_write_lease",
     "0043_guest_usage",
+    "0044_coldstart",
+    "0045_coldstart_lr", "0046_coldstart_models",
 ]
 
 

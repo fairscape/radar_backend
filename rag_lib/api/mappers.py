@@ -244,6 +244,10 @@ def candidate_row_to_card(
     score = float(pct if pct is not None else row["score"])
     raw = _col(row, "score_raw")
     similarity = float(raw) if raw is not None else None
+    if _col(row, "tier_used") == "coldstart":
+        # Cold-start mode (rag_lib/coldstart.py): the list is blind. ``score`` there is only the shuffle position,
+        # so no figure, rank or bucket derived from it goes to the page.
+        score, similarity = 0.0, None
     topics_payload = _decode_topics(row["topics_json"])
     abstract = row["abstract"] or ""
     pub_date = row["publication_date"] or ""

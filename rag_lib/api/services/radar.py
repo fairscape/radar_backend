@@ -127,8 +127,12 @@ def daily(
     profile_slug: str | None = None,
     bucket: Bucket | None = None,
     year_from: int | None = None,
+    day: str | None = None,
 ) -> DailyRadarResponse:
     """Build the ``DailyRadarResponse`` for the user / profile / bucket.
+
+    Cold-start mode: each interest shows one recommended day only, its newest, or ``day`` (user 12-16: the feed is
+    the day's recommendations; earlier days are looked up by date).
 
     ``profile_slug=None`` or ``"all"`` returns cards across every profile
     the user owns. Bucketing happens once, in ``candidate_row_to_card``;
@@ -160,6 +164,15 @@ def daily(
     unsaved: set[int] = set()
     profile_ids: list[int] = []
     per_profile: list[tuple[int, list[Card], list[Card], Any]] = []
+    # Cold-start mode: one day per interest, all of it (a day's blind list is done only when every paper on it is
+    # labeled, so the feed's limit never holds a listed paper back).
+    from ... import coldstart
+    cold = coldstart.enabled()
+    limit = coldstart.feed_limit() if cold else _DAILY_LIMIT
+    if cold:
+        # no year split in cold-start mode (user 12-17): the page's "published since" goes too, as the interest's
+        # range does, so the feed shows what the results count (candidates.feed_visible)
+        year_from = None
 
     for prow in profile_rows:
         pid = int(prow["id"])
@@ -177,14 +190,18 @@ def daily(
         except (IndexError, KeyError):
             seed_sim_min = None
 
+        only = coldstart.day_keys(conn, pid, day) if cold else None
+
         def cards_for(triaged: bool, limit: int) -> list[Card]:
             rows = candidates_repo.top_for_profile(
                 conn, pid, limit=limit, year_from=year_from, below=bucket == "low",
                 bucket=bucket if bucket in ("high", "medium") else None,
-                triaged=triaged,
+                triaged=triaged, in_years=not cold,
             )
             out: list[Card] = []
             for crow in rows:
+                if only is not None and crow["openalex_id"] not in only:
+                    continue
                 card = candidate_row_to_card(
                     crow, profile_slug=slug, active_topic_ids=active,
                     threshold=float(threshold) if threshold is not None else None,
@@ -215,22 +232,22 @@ def daily(
             # that row is always "high", and the medium papers behind it
             # went unmarked.
             n, n_high = candidates_repo.count_untriaged_for_feed(
-                conn, pid, year_from=year_from,
+                conn, pid, year_from=year_from, in_years=not cold,
                 bucket=bucket if bucket in ("high", "medium") else None,
             )
             k_high = sum(1 for c in kept if c.bucket == "high")
             out = {"high": max(n_high - k_high, 0), "medium": max(n - n_high - (len(kept) - k_high), 0)}
             return {b: v for b, v in out.items() if v}
 
-        per_profile.append((pid, cards_for(False, _DAILY_LIMIT + 1), cards_for(True, _DAILY_LIMIT),
+        per_profile.append((pid, cards_for(False, limit + 1), cards_for(True, limit),
                             hidden_by_bucket))
 
     cards: list[Card] = []
     n_unshown = 0
     # By bucket: the feed marks only those counts as "at least".
     unshown_by_bucket: dict[str, int] = {}
-    fresh_shares = fair_shares([len(f) for _, f, _, _ in per_profile], _DAILY_LIMIT)
-    done_shares = fair_shares([len(d) for _, _, d, _ in per_profile], _DAILY_LIMIT)
+    fresh_shares = fair_shares([len(f) for _, f, _, _ in per_profile], limit)
+    done_shares = fair_shares([len(d) for _, _, d, _ in per_profile], limit)
     for (pid, fresh, done, hidden_by_bucket), n_fresh, n_done in zip(per_profile, fresh_shares, done_shares):
         kept = fresh[:n_fresh]
         if len(fresh) > len(kept):
@@ -335,9 +352,20 @@ def _set(
     if slug is None:
         row = conn.execute("SELECT slug FROM profiles WHERE id = ?", (profile_id,)).fetchone()
         slug = row["slug"] if row is not None else None
+    from ... import coldstart
+    cold = coldstart.enabled()
+
+    def changed_cb(state):
+        # Cold-start mode: the day listing this paper is locked in the label's own transaction, so a threshold
+        # change redoing the day cannot slip in between (coldstart.write_day re-checks under the same lock).
+        if cold and state in ("saved", "dismissed"):
+            coldstart.on_label(conn, profile_id, openalex_id)
+        if on_change is not None:
+            on_change(state, slug)
+
     res = candidates_repo.set_state(
         conn, profile_id, openalex_id, column, on,
-        None if on_change is None else (lambda state: on_change(state, slug)),
+        changed_cb if (cold or on_change is not None) else None,
     )
     if res is None:
         return None

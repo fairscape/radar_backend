@@ -59,12 +59,21 @@ def daily_radar(
     bucket: Bucket | None = Query(default=None),
     # "Published since": on top of each interest's own year range.
     year_from: int | None = Query(default=None, ge=1900, le=2100),
+    # Cold-start mode: which recommended day of the interest to show (default: its newest).
+    day: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ) -> DailyRadarResponse:
+    if day is not None:
+        import datetime as _dt
+        try:
+            _dt.date.fromisoformat(day)
+        except ValueError:      # 2026-02-30: the right shape, no such day (module 3 check, LOW)
+            raise HTTPException(status_code=422, detail=f"day: {day} is not a date") from None
     return radar_service.daily(
         db, int(user["id"]),
         profile_slug=profile,
         bucket=bucket,
         year_from=year_from,
+        day=day,
     )
 
 

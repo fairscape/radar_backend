@@ -33,6 +33,9 @@ def rescore_candidates(conn: sqlite3.Connection, profile_id: int) -> dict:
     Returns ``{"n_rescored": int, "n_skipped": int}`` (skipped = no vector).
     """
     from ..scheduler import jobs  # jobs imports scoring; import late
+    from .. import coldstart
+    if coldstart.enabled():
+        return {"n_rescored": 0, "n_skipped": 0}   # cold-start mode: the day's blind list carries no score to recompute
 
     row = conn.execute("SELECT * FROM profiles WHERE id = ?", (profile_id,)).fetchone()
     if row is None or row["is_draft"]:

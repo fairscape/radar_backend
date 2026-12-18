@@ -238,6 +238,9 @@ def rescore_pool(conn, profile_id: int, settings=None, *, reranker=None) -> int:
     the CLI gather, and a threshold edit. Building the reranker only reads
     its config; the model loads on first use.
     """
+    from .. import coldstart
+    if coldstart.enabled():
+        return 0   # cold-start mode: the day's blind list carries no score to recompute
     if settings is None:
         from ..api.settings import get_settings  # avoid circular import
         settings = get_settings()
@@ -302,6 +305,9 @@ def refresh_reranker(conn, profile_id: int, settings=None, *, reranker=None,
     year range): a scan reranks only what passes at the time, so it stood
     at the pool's median for good. Returns the number reranked.
     """
+    from .. import coldstart
+    if coldstart.enabled():
+        return 0   # cold-start mode: no reranker
     if settings is None:
         from ..api.settings import get_settings  # avoid circular import
         settings = get_settings()
@@ -540,23 +546,27 @@ def gather_for_profile(
         log.info("gather.scheduled_skipped_guest", profile_id=profile_id)
         return None
 
-    lock = _scan_locks.setdefault(profile_id, threading.Lock())
-    if not lock.acquire(blocking=False):
+    holder = take_scan_lock(profile_id, "scan")
+    if holder is not None:
         # Another scan of this interest is in this process right now (the
-        # nightly one and a "Scan now", or the wizard's first scan).
+        # nightly one and a "Scan now", or the wizard's first scan), or, in
+        # cold-start mode, the night's training of its model.
         conn = connect(settings.RADAR_DB_PATH)
+        training = holder == "training"
         try:
             if run_id is None:
                 run_id = gather_runs_repo.start(
                     conn, profile_id=profile_id, user_id=user_id, tier_used=tier,
                 )
+            from .. import coldstart
             gather_runs_repo.finish(
                 conn, run_id, n_fetched=0, n_new=0, n_redup=0,
-                error=SCAN_BUSY,
+                error=coldstart.TRAINING_BUSY if training else DELETE_BUSY if holder == "delete" else SCAN_BUSY,
             )
         finally:
             conn.close()
-        log.info("scheduler.gather_skipped", profile_id=profile_id, run_id=run_id, reason="scan_running")
+        log.info("scheduler.gather_skipped", profile_id=profile_id, run_id=run_id,
+                 reason="model_training" if training else "scan_running")
         return run_id
     try:
         return _gather_for_profile_locked(
@@ -570,7 +580,7 @@ def gather_for_profile(
         _close_run_after_failure(settings, run_id, exc)
         raise
     finally:
-        lock.release()
+        release_scan_lock(profile_id)
 
 
 def _close_run_after_failure(settings, run_id: int | None, exc: BaseException) -> None:
@@ -599,14 +609,47 @@ def run_error(exc: BaseException) -> str:
     """What a failed scan's run row says: OpenAlex not answering in words
     (it ends "Nothing was changed."), anything else as the exception."""
     from ..openalex_status import OpenAlexUnavailable
+    from ..coldstart import ColdstartError
 
-    if isinstance(exc, OpenAlexUnavailable):
+    # cold-start errors are written for the user
+    if isinstance(exc, (OpenAlexUnavailable, ColdstartError)):
         return str(exc)
     return f"{type(exc).__name__}: {exc}"
 
 
 SCAN_BUSY = "Skipped: another scan of this interest was running."
+DELETE_BUSY = "Skipped: the interest was being deleted."
 _scan_locks: dict[int, threading.Lock] = {}
+# Who holds an interest's scan lock ("scan", "training", "delete"). Taking, releasing and asking who holds it all
+# happen under _scan_mutex, so a scan held back says the true reason: read later, the holder could already have
+# changed (user 12-16: "model being trained" and "another scan" came out swapped).
+_scan_holders: dict[int, str] = {}
+_scan_mutex = threading.Lock()
+
+
+def take_scan_lock(profile_id: int, who: str) -> str | None:
+    """Without waiting: None when taken (now held by ``who``), else who holds it."""
+    with _scan_mutex:
+        lock = _scan_locks.setdefault(profile_id, threading.Lock())
+        if lock.acquire(blocking=False):
+            _scan_holders[profile_id] = who
+            return None
+        return _scan_holders.get(profile_id, "scan")
+
+
+def release_scan_lock(profile_id: int) -> None:
+    with _scan_mutex:
+        _scan_holders.pop(profile_id, None)
+        lock = _scan_locks.get(profile_id)
+        if lock is not None and lock.locked():
+            lock.release()
+
+
+def forget_scan_lock(profile_id: int) -> None:
+    """the interest is gone"""
+    with _scan_mutex:
+        _scan_locks.pop(profile_id, None)
+        _scan_holders.pop(profile_id, None)
 
 
 def _close_failed_scan(conn, profile_id: int, run_id: int, settings, exc: BaseException,
@@ -736,6 +779,22 @@ def _gather_for_profile_locked(
         reporter = _ProgressReporter(conn, run_id)
         fetched = False
         try:
+            from .. import coldstart
+            if coldstart.enabled():
+                # Cold-start mode (test site, 2026-12-14): one day of new PubMed records, a blind list.
+                reporter.step("fetching", message="Scoring a day of new PubMed papers")
+                out = coldstart.scan(conn, profile_id, run_id,
+                                     first=bool(profile_row["is_draft"]) or tier == "first_scan")
+                reporter.step("done", message=out["message"])
+                if on_success is not None:
+                    on_success(conn)
+                gather_runs_repo.finish(
+                    conn, run_id, n_fetched=out["items"], n_new=out["items"], n_redup=0, api_calls=0,
+                    tier_used="coldstart", topic_ids=[],
+                    seed_ids=sorted(profiles_repo.list_seed_openalex_ids(conn, profile_id)),
+                )
+                log.info("scheduler.coldstart_ok", profile_id=profile_id, run_id=run_id, day=out["day"], n=out["items"])
+                return run_id
             reporter.step(
                 "loading_profile",
                 message="Loading profile and seed embeddings",
@@ -1318,6 +1377,15 @@ def extract_seed_umls_job(profile_id: int, settings: Any | None = None) -> int:
         if conn is not None:
             conn.close()
         SEED_UMLS_RUNNING.discard(profile_id)
+
+
+def coldstart_train_job(settings: Any | None = None) -> dict:
+    """Cold-start mode: the night's LR training of every cold-start interest (rag_lib.coldstart.train_tonight)."""
+    if settings is None:
+        from ..api.settings import get_settings
+        settings = get_settings()
+    from .. import coldstart
+    return coldstart.train_tonight(settings.RADAR_DB_PATH)
 
 
 def backfill_seed_umls_job(settings: Any | None = None) -> int:

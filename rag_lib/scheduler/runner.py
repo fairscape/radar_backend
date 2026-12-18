@@ -223,8 +223,29 @@ def start(scheduler, settings) -> None:
         max_instances=1,
         next_run_time=datetime.now(timezone.utc) + timedelta(minutes=5),
     )
+    # Cold-start mode (test site): the night's LR training of every cold-start interest (user 12-16).
+    from .. import coldstart
+
+    if coldstart.enabled():
+        from apscheduler.triggers.cron import CronTrigger
+
+        cron, tz = coldstart.train_schedule()
+        problem = valid_cron(cron, tz)
+        if problem is None:
+            scheduler.add_job(
+                jobs_module.coldstart_train_job,
+                trigger=CronTrigger.from_crontab(cron, timezone=tz),
+                id="coldstart-train", name="coldstart-train", replace_existing=True, max_instances=1,
+                misfire_grace_time=3600, coalesce=True,
+            )
+            log.info("scheduler.coldstart_train_registered", cron=cron, tz=tz)
+        else:
+            coldstart.mark_scheduled(False)
+            log.error("scheduler.coldstart_train_invalid_cron", cron=cron, tz=tz, error=problem)
     jobs_module._SCHEDULER = scheduler
     scheduler.start()
+    # only now does the page promise the night's training a time (review 16 L8)
+    coldstart.mark_scheduled(coldstart.enabled() and scheduler.get_job("coldstart-train") is not None)
     log.info("scheduler.started", n_jobs=len(rows))
 
 
@@ -236,6 +257,9 @@ def stop(scheduler) -> None:
 
     if jobs_module._SCHEDULER is scheduler:
         jobs_module._SCHEDULER = None
+    from .. import coldstart
+
+    coldstart.mark_scheduled(False)
     try:
         scheduler.shutdown(wait=False)
     except Exception:  # noqa: BLE001 — log-and-swallow during teardown

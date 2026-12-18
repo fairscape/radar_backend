@@ -227,7 +227,11 @@ def _seed_loo_cosines(
 
 
 class ProfileBusy(RuntimeError):
-    """A scan or an import of the interest is still running."""
+    """A scan or an import of the interest is still running (``why``), or its model is being trained (cold-start)."""
+
+    def __init__(self, slug: str, why: str = "scan") -> None:
+        super().__init__(slug)
+        self.why = why
 
 
 def delete_profile(conn: sqlite3.Connection, user_id: int, slug: str) -> int | None:
@@ -248,9 +252,9 @@ def delete_profile(conn: sqlite3.Connection, user_id: int, slug: str) -> int | N
     if row is None or row["is_draft"]:
         return None
     profile_id = int(row["id"])
-    lock = jobs._scan_locks.setdefault(profile_id, jobs.threading.Lock())
-    if not lock.acquire(blocking=False):
-        raise ProfileBusy(slug)
+    holder = jobs.take_scan_lock(profile_id, "delete")
+    if holder is not None:
+        raise ProfileBusy(slug, holder)      # "training": the night's training holds it (module 6 check, LOW)
     try:
         # Seed UMLS extraction is no reason to wait: it writes only
         # paper-level concepts, and finishes harmlessly after the delete.
@@ -274,8 +278,8 @@ def delete_profile(conn: sqlite3.Connection, user_id: int, slug: str) -> int | N
         vault_repo.keep_interest(conn, profile_id)
         profiles_repo.delete(conn, profile_id)
     finally:
-        lock.release()
-    jobs._scan_locks.pop(profile_id, None)
+        jobs.release_scan_lock(profile_id)
+    jobs.forget_scan_lock(profile_id)
     jobs._refresh_again.discard(profile_id)
     for key in [k for k in _sweep_cache if k[0] == profile_id]:
         _sweep_cache.pop(key, None)

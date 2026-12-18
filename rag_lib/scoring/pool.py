@@ -148,6 +148,9 @@ def rescore_profile_pool(
     per-paper inputs -- untouched, so running it twice changes nothing.
     Rows below the threshold get NULL blend and percentile.
     """
+    from .. import coldstart
+    if coldstart.enabled():
+        return 0   # cold-start mode: the day's blind list carries no score to recompute
     prow = conn.execute(
         "SELECT threshold, year_from, year_to, topic_filters_json FROM profiles WHERE id = ?", (profile_id,),
     ).fetchone()

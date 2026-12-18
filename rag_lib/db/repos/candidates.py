@@ -483,6 +483,21 @@ def count_saves_dismisses_30d(
     return int(row["saves"] or 0), int(row["dismisses"] or 0)
 
 
+def feed_visible(conn: sqlite3.Connection, profile_id: int, *, in_years: bool = True) -> set[str]:
+    """the interest's candidates the feed can show, by the same rules as ``top_for_profile`` (without the page's own
+    "published since" and bucket filters, which cold-start mode hides; ``in_years`` False as the cold-start feed): the
+    cold-start results count exactly these, so a day the feed shows in full can always be finished (module checks
+    12-17: a seed matched by DOI or upload, the year range)"""
+    years = IN_YEARS if in_years else "1"
+    return {r[0] for r in conn.execute(
+        f"""SELECT pc.openalex_id FROM profile_candidates pc
+            JOIN papers p USING (openalex_id)
+            JOIN profiles pr ON pr.id = pc.profile_id
+            WHERE pc.profile_id = ? AND {PASSES} AND {years} AND {TOPIC_ON} AND {NOT_SEED}""",
+        (profile_id,),
+    )}
+
+
 def top_for_profile(
     conn: sqlite3.Connection,
     profile_id: int,
@@ -492,8 +507,11 @@ def top_for_profile(
     below: bool = False,
     bucket: str | None = None,
     triaged: bool | None = None,
+    in_years: bool = True,
 ) -> list[sqlite3.Row]:
     """Top-N candidates for the daily radar (no shown/dismissed filter).
+
+    ``in_years`` False: no interest year range (cold-start mode: a PubMed day is new papers, user 12-17).
 
     ``triaged`` False keeps only papers neither saved nor dismissed, True
     only the ones that are, None both. The feed asks for the two apart: a
@@ -533,7 +551,7 @@ def top_for_profile(
         JOIN papers p USING (openalex_id)
         JOIN profiles pr ON pr.id = pc.profile_id
         WHERE pc.profile_id = ?
-          AND {"NOT " + PASSES if below else PASSES} AND {IN_YEARS} AND {TOPIC_ON} AND {NOT_SEED}
+          AND {"NOT " + PASSES if below else PASSES} AND {IN_YEARS if in_years else "1"} AND {TOPIC_ON} AND {NOT_SEED}
           -- The feed's own "published since" filter, on top of the interest's range.
           AND (? IS NULL OR p.year IS NULL OR p.year >= ?)
           AND (? IS NULL OR {BUCKET_SQL} = ?)
@@ -603,6 +621,7 @@ def count_untriaged_for_feed(
     profile_id: int,
     *,
     year_from: int | None = None,
+    in_years: bool = True,
     bucket: str | None = None,
 ) -> tuple[int, int]:
     """``(all, like the seeds)`` of the papers to review ``top_for_profile``
@@ -620,7 +639,7 @@ def count_untriaged_for_feed(
         JOIN papers p USING (openalex_id)
         JOIN profiles pr ON pr.id = pc.profile_id
         WHERE pc.profile_id = ?
-          AND {PASSES} AND {IN_YEARS} AND {TOPIC_ON} AND {NOT_SEED}
+          AND {PASSES} AND {IN_YEARS if in_years else "1"} AND {TOPIC_ON} AND {NOT_SEED}
           AND (? IS NULL OR p.year IS NULL OR p.year >= ?)
           AND (? IS NULL OR {BUCKET_SQL} = ?)
           AND pc.saved_at IS NULL AND pc.dismissed_at IS NULL

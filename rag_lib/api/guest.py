@@ -49,8 +49,11 @@ LIMITS: dict[str, str] = {
     "upload": "BIOXPLORER_GUEST_MAX_UPLOADS",
     "scan": "BIOXPLORER_GUEST_MAX_SCANS",
     "import": "BIOXPLORER_GUEST_MAX_IMPORTS",
+    # cold-start mode (test site): Train now (since 12-17 evening; before, the wizard's scoring and threshold changes)
+    "coldstart": "BIOXPLORER_GUEST_MAX_COLDSTART",
 }
-_NOUN = {"upload": "PDF uploads", "scan": "scans", "import": "researcher imports"}
+_NOUN = {"upload": "PDF uploads", "scan": "scans", "import": "researcher imports",
+         "coldstart": "model trainings (Train now)"}
 
 # How old an unfinished scan or import may be and still keep its guest
 # account from being deleted (a run a crash left open must not keep it
@@ -66,16 +69,23 @@ def is_guest(user: sqlite3.Row) -> bool:
     return oidc.is_guest_email(user["email"])
 
 
+def _shown_actions() -> list[str]:
+    """the limited actions a guest can take here: the cold-start one only in cold-start mode (review 9 L1)"""
+    from rag_lib import coldstart
+    return [a for a in LIMITS if a != "coldstart" or coldstart.enabled()]
+
+
 def limits(settings: Settings) -> dict[str, int]:
-    return {action: int(getattr(settings, name)) for action, name in LIMITS.items()}
+    return {action: int(getattr(settings, LIMITS[action])) for action in _shown_actions()}
 
 
 def usage(db: sqlite3.Connection, user_id: int) -> dict[str, int]:
     rows = db.execute(
         "SELECT action, COUNT(*) FROM guest_usage WHERE user_id = ? GROUP BY action", (int(user_id),)
     ).fetchall()
-    used = {action: 0 for action in LIMITS}
-    used.update({r[0]: int(r[1]) for r in rows})
+    shown = _shown_actions()
+    used = {action: 0 for action in shown}
+    used.update({r[0]: int(r[1]) for r in rows if r[0] in shown})
     return used
 
 
@@ -127,6 +137,42 @@ def limit(action: str) -> Callable:
         db.commit()
 
     return _check
+
+
+def limit_unless_done(action: str) -> Callable:
+    """Route dependency like ``limit`` that only checks: refused (429) once the limit is used up, but counts nothing;
+    the route counts a use with ``count`` once the action has actually been done (user 12-17, Train now: a refusal,
+    a failure or a no-op costs a guest nothing). Not atomic: actions running at once (Train now of two interests)
+    can each pass at the last use, so a guest may end up a few over the limit; accepted, the count stays exact."""
+    if action not in LIMITS:
+        raise ValueError(action)
+
+    def _check(
+        user: Annotated[sqlite3.Row, Depends(get_current_user)],
+        db: Annotated[sqlite3.Connection, Depends(get_db)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> None:
+        if not is_guest(user):
+            return
+        cap = limits(settings)[action]
+        if usage(db, int(user["id"]))[action] >= cap:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(f"Guest sessions allow {cap} {_NOUN[action]}, and this one has used them. "
+                        "Sign in to go on without limits."),
+            )
+
+    return _check
+
+
+def count(db: sqlite3.Connection, user: sqlite3.Row, action: str) -> None:
+    """one use of ``action`` done (see limit_unless_done); no-op for anyone who is not a guest"""
+    if action not in LIMITS:
+        raise ValueError(action)
+    if not is_guest(user):
+        return
+    db.execute("INSERT INTO guest_usage (user_id, action) VALUES (?, ?)", (int(user["id"]), action))
+    db.commit()
 
 
 def not_for_guests(what: str) -> Callable:

@@ -142,6 +142,7 @@ class Settings(BaseSettings):
     BIOXPLORER_GUEST_MAX_PER_DAY: int = 200
     BIOXPLORER_GUEST_MAX_UPLOADS: int = 5
     BIOXPLORER_GUEST_MAX_SCANS: int = 3
+    BIOXPLORER_GUEST_MAX_COLDSTART: int = 30
     BIOXPLORER_GUEST_MAX_IMPORTS: int = 2
     # Ceiling on how many candidates one gather may pull from OpenAlex
     # (trial scan, scan-now, and the daily job alike). None = each caller's
