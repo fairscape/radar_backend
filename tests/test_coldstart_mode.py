@@ -3,7 +3,7 @@
 Runs the real API against a temp DB and a temp pipeline store holding two PubMed days whose vectors a fake encoder
 made (no GPU, no network): save (first scan = latest day, each list its day's N best: RADAR_COLDSTART_DAY_N, 6 here)
 -> blind feed -> first label locks the day -> results only when all labeled -> Scan now takes the next newer day,
-skipping papers labeled before. The pipeline code itself is ~/bioxplorer_eval/pipeline (RADAR_PIPELINE_SRC)."""
+skipping papers labeled before. The pipeline code itself is this repository's pipeline/ (or RADAR_PIPELINE_SRC/pipeline)."""
 from __future__ import annotations
 
 import asyncio
@@ -23,7 +23,7 @@ from rag_lib.db.repos import profiles as profiles_repo
 from rag_lib.db.repos import users as users_repo
 from rag_lib.db.repos import embeddings as embeddings_repo
 
-PIPELINE_SRC = os.environ.get("RADAR_PIPELINE_SRC", "/u/nkw3mr/bioxplorer_eval")
+PIPELINE_SRC = os.environ.get("RADAR_PIPELINE_SRC") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 pytestmark = pytest.mark.skipif(not os.path.isdir(os.path.join(PIPELINE_SRC, "pipeline")), reason="pipeline code not here")
 
 D1, D2 = dt.date(2026, 12, 10), dt.date(2026, 12, 11)

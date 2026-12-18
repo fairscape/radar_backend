@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>冷启动推荐 · BioXplorer 测试站</title>
+<style>
+  :root { --fg:#1f2328; --muted:#656d76; --line:#d0d7de; --bg:#f6f8fa; --acc:#0969da; --yes:#1a7f37; --no:#b35900; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color:var(--fg); }
+  main { max-width: 980px; margin: 0 auto; padding: 20px 18px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 26px 0 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .box { border:1px solid var(--line); border-radius:8px; padding:14px; background:#fff; margin: 10px 0; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  input, select, textarea, button { font: inherit; }
+  input[type=text], select, textarea { border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  textarea { width:100%; min-height:130px; font-family: ui-monospace, Menlo, monospace; font-size:13px; }
+  button { border:1px solid var(--line); background:var(--bg); border-radius:6px; padding:6px 12px; cursor:pointer; }
+  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button:disabled { opacity:.5; cursor:default; }
+  .err { color:#cf222e; } .ok { color:var(--yes); }
+  table { border-collapse: collapse; width:100%; font-size:14px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+  th { background:var(--bg); font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  input.th { width: 80px; text-align:right; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin:10px 0; background:#fff; }
+  .card.l1 { border-left:5px solid var(--yes); } .card.l0 { border-left:5px solid var(--no); }
+  .card .t { font-weight:600; } .card .t a { color:inherit; text-decoration:none; } .card .t a:hover { text-decoration:underline; }
+  .card details { margin-top:6px; } .card summary { cursor:pointer; color:var(--muted); font-size:13px; }
+  .card .abs { font-size:14px; margin-top:6px; white-space:pre-wrap; }
+  .lab { margin-top:8px; display:flex; gap:8px; }
+  .lab button.on1 { background:var(--yes); color:#fff; border-color:var(--yes); }
+  .lab button.on0 { background:var(--no); color:#fff; border-color:var(--no); }
+  .progress { position:sticky; top:0; background:#fff; padding:8px 0; border-bottom:1px solid var(--line); z-index:2; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>冷启动推荐</h1>
+  <div class="muted">每个 interest × 某一天 PubMed 新收录的论文。三个编码器各自按"与最近种子的相似度 ≥ 阈值"推荐，合并后打乱、不显示来源，请逐篇标注。全部标完后显示每个编码器的结果。</div>
+  <div id="who" class="muted" style="margin-top:6px"></div>
+
+  <h2>Interest</h2>
+  <div class="box">
+    <div class="row">
+      <select id="interest"></select>
+      <button id="newBtn">新建 interest</button>
+    </div>
+    <div id="seedList" class="muted" style="margin-top:8px"></div>
+  </div>
+
+  <div id="newBox" class="box hidden">
+    <div class="row"><label>名称（英文） <input type="text" id="name" size="40" placeholder="e.g. Gene regulatory network design"></label></div>
+    <div class="muted" style="margin:8px 0 4px">种子论文：每行一个。DOI（10.xxxx/…、doi.org 链接）或 PMID（写成 "PMID 12345678"；如果整段都是数字，也都当作 PMID）。</div>
+    <textarea id="ids" placeholder="PMID 43172874&#10;10.1101/gr.282259.126"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="previewBtn">预览</button>
+      <button id="saveBtn" class="primary" disabled>保存</button>
+      <button id="cancelBtn">取消</button>
+      <span id="newMsg" class="muted"></span>
+    </div>
+    <div id="previewOut"></div>
+  </div>
+
+  <div id="sessionArea" class="hidden">
+    <h2>推荐</h2>
+    <div class="box">
+      <div class="row">
+        <label>日期 <select id="day"></select></label>
+        <button id="runBtn" class="primary">更新推荐</button>
+        <span id="runMsg" class="muted"></span>
+        <span id="lockMsg" class="muted"></span>
+      </div>
+      <table style="margin-top:10px">
+        <thead><tr><th>编码器</th><th class="num">阈值</th><th class="num">候选</th><th class="num">≥ 阈值</th>
+          <th class="num">第 1 名</th><th class="num">第 10 名</th><th class="num">第 50 名</th><th class="num">第 100 名</th><th class="num">第 200 名</th></tr></thead>
+        <tbody id="stats"></tbody>
+      </table>
+      <div class="muted" style="margin-top:6px">分数是与最近一篇种子的余弦相似度。三个编码器的分数尺度不同，可以参考各名次的分数来调阈值；每个编码器最多推荐 <span id="cap"></span> 篇。已是种子、或在其他日期标过的论文（含同 PMID/DOI/标题）不会出现，也不占名额。</div>
+    </div>
+    <div id="progress" class="progress hidden"></div>
+    <div id="results" class="box hidden"></div>
+    <div id="items"></div>
+  </div>
+</main>
+<script>
+const BASE = "/coldstart/api";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const NAMES = {specter2: "SPECTER2", medcpt: "MedCPT", gte_large: "GTE-Large"};
+let ME = null, TH = {}, CUR = null, PREVIEW_OK = false, BUSY = false;
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const r = await fetch(BASE + path, opt);
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((j && j.detail) || `请求失败（${r.status}）`);
+  return j;
+}
+
+async function init() {
+  try { ME = await api("/me"); }
+  catch (e) { $("who").innerHTML = `<span class="err">${esc(e.message)}</span>：请先打开 <a href="/">测试站首页</a> 登录，再回到本页。`; return; }
+  $("who").textContent = `测试站用户 #${ME.user}`;
+  $("cap").textContent = ME.cap;
+  ME.models.forEach(m => TH[m] = ME.default_threshold);
+  $("day").innerHTML = ME.days.map(d => `<option>${esc(d)}</option>`).join("");
+  await loadInterests();
+}
+
+async function loadInterests(select) {
+  const list = await api("/interests");
+  $("interest").innerHTML = list.length ? list.map(x => `<option value="${esc(x.slug)}">${esc(x.name)}（${x.seeds} 篇种子，已标 ${x.labels}）</option>`).join("")
+                                        : `<option value="">（还没有 interest，请新建）</option>`;
+  if (select) $("interest").value = select;
+  await showInterest();
+}
+
+async function showInterest() {
+  const slug = $("interest").value;
+  $("sessionArea").classList.toggle("hidden", !slug);
+  $("items").innerHTML = ""; $("results").classList.add("hidden"); $("progress").classList.add("hidden"); $("stats").innerHTML = "";
+  if (!slug) { $("seedList").textContent = ""; return; }
+  const it = await api(`/interests/${encodeURIComponent(slug)}`);
+  $("seedList").innerHTML = "种子：" + it.seeds.map(s => `<div>· ${esc(s.title)} <span class="muted">${esc(s.journal)} ${s.pmid ? "PMID " + esc(s.pmid) : ""}</span></div>`).join("");
+  await run();
+}
+
+async function run() {
+  if (BUSY) return;
+  const slug = $("interest").value, day = $("day").value;
+  if (!slug || !day) return;
+  document.querySelectorAll("input.th").forEach(i => { const v = parseFloat(i.value); if (!isNaN(v)) TH[i.dataset.m] = v; });
+  BUSY = true; $("runBtn").disabled = true; $("runMsg").textContent = "计算中（第一次打开某一天需要载入模型，可能要一两分钟）…";
+  try { CUR = await api("/session", {slug, day, thresholds: TH}); ME.models.forEach(m => TH[m] = CUR.stats[m].threshold); render(); $("runMsg").textContent = ""; }
+  catch (e) { $("runMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  finally { BUSY = false; $("runBtn").disabled = !!(CUR && CUR.locked && CUR.day === day); }
+}
+
+function fmt(a) { return a && a.length ? a[0].toFixed(3) : "—"; }
+
+function render() {
+  const s = CUR.stats;
+  $("stats").innerHTML = ME.models.map(m => `<tr><td>${NAMES[m] || esc(m)}</td>
+    <td class="num"><input class="th" data-m="${esc(m)}" type="number" step="0.005" min="-1" max="1" value="${s[m].threshold}" ${CUR.locked ? "disabled" : ""}></td>
+    <td class="num">${s[m].candidates.toLocaleString()}</td><td class="num">${s[m].picked === null ? "标完后显示" : s[m].picked + (s[m].capped ? "（已截断）" : "")}</td>
+    <td class="num">${fmt(s[m].best)}</td><td class="num">${fmt(s[m].rank10)}</td><td class="num">${fmt(s[m].rank50)}</td>
+    <td class="num">${fmt(s[m].rank100)}</td><td class="num">${fmt(s[m].rank200)}</td></tr>`).join("");
+  document.querySelectorAll("input.th").forEach(i => i.addEventListener("keydown", e => { if (e.key === "Enter") run(); }));
+  const n = CUR.items.length, done = CUR.items.filter(x => x.label !== null).length;
+  $("progress").classList.remove("hidden");
+  $("runBtn").disabled = CUR.locked;
+  $("lockMsg").textContent = CUR.locked ? "这一天已开始标注，阈值和推荐列表已锁定。" : "标下第一篇后，这一天的阈值和推荐列表会锁定，标完之前不能再改。";
+  $("progress").textContent = n ? `${CUR.day}：共 ${n} 篇，已标 ${done} 篇` : `${CUR.day}：在当前阈值下没有推荐，可以调低阈值后点"更新推荐"`;
+  $("items").innerHTML = CUR.items.map((x, i) => `<div class="card ${x.label === 1 ? "l1" : x.label === 0 ? "l0" : ""}" id="c${i}">
+    <div class="t">${i + 1}. ${x.pmid ? `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(x.pmid)}/" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</div>
+    <div class="muted">${esc(x.journal)}${x.types && x.types.length ? " · " + esc(x.types.join(", ")) : ""}${x.doi ? " · " + esc(x.doi) : ""}</div>
+    ${x.abstract ? `<details><summary>摘要</summary><div class="abs">${esc(x.abstract)}</div></details>` : `<div class="muted">（无摘要）</div>`}
+    <div class="lab"><button data-i="${i}" data-v="1" class="${x.label === 1 ? "on1" : ""}">感兴趣</button>
+      <button data-i="${i}" data-v="0" class="${x.label === 0 ? "on0" : ""}">不感兴趣</button></div></div>`).join("");
+  document.querySelectorAll(".lab button").forEach(b => b.addEventListener("click", () => setLabel(+b.dataset.i, +b.dataset.v)));
+  if (CUR.done && CUR.results) {
+    $("results").classList.remove("hidden");
+    $("results").innerHTML = `<b>结果（当前阈值）</b><table style="margin-top:6px"><thead><tr><th>编码器</th><th class="num">推荐</th><th class="num">感兴趣</th><th class="num">比例</th></tr></thead><tbody>` +
+      ME.models.map(m => { const r = CUR.results[m]; return `<tr><td>${NAMES[m] || esc(m)}</td><td class="num">${r.shown}</td><td class="num">${r.interested}</td><td class="num">${r.precision === null ? "—" : (r.precision * 100).toFixed(0) + "%"}</td></tr>`; }).join("") + `</tbody></table>`;
+  } else $("results").classList.add("hidden");
+}
+
+async function setLabel(i, v) {
+  const x = CUR.items[i];
+  try { await api("/label", {slug: $("interest").value, day: CUR.day, key: x.key, label: v, thresholds: TH}); }
+  catch (e) { alert(e.message); return; }
+  x.label = v;
+  if (CUR.items.every(y => y.label !== null)) { await run(); return; }
+  render();
+}
+
+$("interest").addEventListener("change", showInterest);
+$("day").addEventListener("change", run);
+$("runBtn").addEventListener("click", run);
+$("newBtn").addEventListener("click", () => { $("newBox").classList.remove("hidden"); $("name").focus(); });
+$("cancelBtn").addEventListener("click", () => { $("newBox").classList.add("hidden"); });
+$("ids").addEventListener("input", () => { PREVIEW_OK = false; $("saveBtn").disabled = true; });
+$("previewBtn").addEventListener("click", async () => {
+  $("newMsg").textContent = "查询 PubMed…"; $("previewOut").innerHTML = ""; $("previewBtn").disabled = true;
+  try {
+    const r = await api("/preview", {text: $("ids").value});
+    let h = "";
+    if (r.papers.length) h += `<div class="ok" style="margin-top:8px">找到 ${r.papers.length} 篇：</div>` + r.papers.map(p => `<div>· ${esc(p.title)} <span class="muted">${esc(p.journal)} PMID ${esc(p.ids.pmid)}</span></div>`).join("");
+    if (r.problems.length) h += `<div class="err" style="margin-top:8px">有 ${r.problems.length} 行需要修改：</div>` + r.problems.map(([l, m]) => `<div class="err">· ${esc(l)}：${esc(m)}</div>`).join("");
+    $("previewOut").innerHTML = h;
+    PREVIEW_OK = r.papers.length > 0 && !r.problems.length; $("saveBtn").disabled = !PREVIEW_OK;
+    $("newMsg").textContent = PREVIEW_OK ? "确认无误后保存" : "";
+  } catch (e) { $("newMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  finally { $("previewBtn").disabled = false; }
+});
+$("saveBtn").addEventListener("click", async () => {
+  $("saveBtn").disabled = true; $("newMsg").textContent = "保存中…";
+  try {
+    const r = await api("/interests", {name: $("name").value, text: $("ids").value});
+    $("newBox").classList.add("hidden"); $("ids").value = ""; $("name").value = ""; $("previewOut").innerHTML = ""; $("newMsg").textContent = "";
+    await loadInterests(r.slug);
+  } catch (e) { $("newMsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; $("saveBtn").disabled = false; }
+});
+init();
+</script>
+</body>
+</html>

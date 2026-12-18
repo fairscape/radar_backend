@@ -1,7 +1,7 @@
 """Cold-start mode (test site, user 2026-12-14; tests_func/records/47).
 
 An interest is recommended ONE DAY of new PubMed records at a time (the records PubMed added that day, as stored by
-the evaluation pipeline in ``RADAR_PIPELINE_SRC``/pipeline), instead of OpenAlex topic searches:
+the paper pipeline in this repository's pipeline/, or ``RADAR_PIPELINE_SRC``/pipeline), instead of OpenAlex topic searches:
 
 * the encoders in use (``models()``: SPECTER2 only by default since 12-17; SPECTER2, MedCPT, GTE-Large before) each
   score a paper by its cosine to the nearest seed (title + abstract, the same text for seeds and candidates);
@@ -89,7 +89,8 @@ def enabled() -> bool:
 
 
 def _pipeline():
-    src = os.environ.get("RADAR_PIPELINE_SRC", "/u/nkw3mr/bioxplorer_eval")
+    # the pipeline is in this repository (pipeline/, since 12-18); RADAR_PIPELINE_SRC may point at another copy
+    src = os.environ.get("RADAR_PIPELINE_SRC") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if src not in sys.path:
         sys.path.insert(0, src)
     from pipeline import coldstart as cs, dedupe, embed
